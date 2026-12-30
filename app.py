@@ -10,7 +10,8 @@ from PIL import Image
 ARQ_MAT = 'materiais.csv'
 ARQ_MOV = 'movimentos.csv'
 COLS_MAT = ['material', 'densidade_g_ml', 'partes_base', 'partes_cat',
-            'diluente_pct', 'dens_cat', 'dens_dil']
+            'diluente_pct', 'dens_cat', 'dens_dil', 'preco_kg',
+            'preco_cat_kg', 'preco_dil_kg']
 COLS_MOV = ['data', 'usuario', 'material', 'tipo', 'peso_g']
 
 # TROQUE AS SENHAS ANTES DE USAR DE VERDADE.
@@ -20,7 +21,8 @@ USUARIOS = {'Antônio': '1111', 'Valentim': '2222', 'Rodrigo': '3333'}
 def linha(nome, base=0, cat=0, dil=0):
     return {'material': nome, 'densidade_g_ml': 1.0, 'partes_base': base,
             'partes_cat': cat, 'diluente_pct': dil, 'dens_cat': 1.0,
-            'dens_dil': 1.0}
+            'dens_dil': 1.0, 'preco_kg': 0.0,
+            'preco_cat_kg': 0.0, 'preco_dil_kg': 0.0}
 
 
 # ATENCAO: confira as densidades (g/ml) na aba Cadastro.
@@ -110,6 +112,8 @@ if col_b.button('Sair'):
     st.rerun()
 
 mat = carregar(ARQ_MAT, COLS_MAT, PADRAO)
+for c in ['preco_kg', 'preco_cat_kg', 'preco_dil_kg']:
+    mat[c] = pd.to_numeric(mat[c], errors='coerce').fillna(0.0)
 aba1, aba2, aba3, aba4 = st.tabs(['Estoque', 'Receita', 'Cadastro', 'Meu uso'])
 
 with aba3:
@@ -161,6 +165,14 @@ with aba2:
                      f'({cat_ml * r.dens_cat:.0f} g)')
             st.write(f'Diluente a {r.diluente_pct:.0f}%: {dil_ml:.0f} ml '
                      f'({dil_ml * r.dens_dil:.0f} g)')
+            c_base = peso / 1000 * r.preco_kg
+            c_cat = cat_ml * r.dens_cat / 1000 * r.preco_cat_kg
+            c_dil = dil_ml * r.dens_dil / 1000 * r.preco_dil_kg
+            st.subheader('Custo')
+            st.write(f'{material}: R$ {c_base:.2f}')
+            st.write(f'Catalisador: R$ {c_cat:.2f}')
+            st.write(f'Diluente: R$ {c_dil:.2f}')
+            st.write(f'**Total da mistura: R$ {c_base + c_cat + c_dil:.2f}**')
             if st.button('Registrar uso do primer', key='rec_btn'):
                 ok, msg = registrar(usuario, material, 'Uso', peso)
                 st.success(msg) if ok else st.error(msg)
@@ -173,7 +185,12 @@ with aba4:
     if meu.empty:
         st.info('Voce ainda nao registrou nenhum uso.')
     else:
-        st.subheader('Total usado por material (g)')
-        st.dataframe(meu.groupby('material').peso_g.sum())
+        resumo = meu.groupby('material').peso_g.sum().reset_index()
+        resumo = resumo.merge(mat[['material', 'preco_kg']],
+                              on='material', how='left')
+        resumo['custo_rs'] = resumo.peso_g / 1000 * resumo.preco_kg.fillna(0)
+        st.subheader('Total usado por material')
+        st.dataframe(resumo)
+        st.write(f'**Total gasto: R$ {resumo.custo_rs.sum():.2f}**')
         st.subheader('Seus usos')
         st.dataframe(meu.iloc[::-1])

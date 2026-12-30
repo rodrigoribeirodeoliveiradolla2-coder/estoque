@@ -1,4 +1,3 @@
-
 import os
 import re
 from datetime import datetime
@@ -12,20 +11,36 @@ ARQ_MAT = 'materiais.csv'
 ARQ_MOV = 'movimentos.csv'
 COLS_MAT = ['material', 'densidade_g_ml', 'partes_base', 'partes_cat',
             'diluente_pct', 'dens_cat', 'dens_dil']
-COLS_MOV = ['data', 'material', 'tipo', 'peso_g']
+COLS_MOV = ['data', 'usuario', 'material', 'tipo', 'peso_g']
+
+# TROQUE AS SENHAS ANTES DE USAR DE VERDADE.
+USUARIOS = {'Antônio': '1111', 'Valentim': '2222', 'Rodrigo': '3333'}
+
+
+def linha(nome, base=0, cat=0, dil=0):
+    return {'material': nome, 'densidade_g_ml': 1.0, 'partes_base': base,
+            'partes_cat': cat, 'diluente_pct': dil, 'dens_cat': 1.0,
+            'dens_dil': 1.0}
+
 
 # ATENCAO: confira as densidades (g/ml) na aba Cadastro.
-PADRAO = pd.DataFrame([{
-    'material': 'Primer KP350', 'densidade_g_ml': 1.0, 'partes_base': 5,
-    'partes_cat': 1, 'diluente_pct': 17, 'dens_cat': 1.0, 'dens_dil': 1.0}])
+PADRAO = pd.DataFrame([
+    linha('Primer KP350', 5, 1, 17),
+    linha('Massa'), linha('Tinta'), linha('Verniz'), linha('Thinner'),
+    linha('Catalisador'), linha('Fita'), linha('Lixa')])
 
 
 def carregar(arq, cols, padrao=None):
     if os.path.exists(arq):
-        return pd.read_csv(arq)
-    if padrao is not None:
-        return padrao.copy()
-    return pd.DataFrame(columns=cols)
+        df = pd.read_csv(arq)
+    elif padrao is not None:
+        df = padrao.copy()
+    else:
+        df = pd.DataFrame(columns=cols)
+    for c in cols:
+        if c not in df.columns:
+            df[c] = ''
+    return df
 
 
 def ler_peso(imagem):
@@ -60,7 +75,7 @@ def saldo(mov, material):
     return entradas - usos
 
 
-def registrar(material, tipo, peso_g):
+def registrar(usuario, material, tipo, peso_g):
     mov = carregar(ARQ_MOV, COLS_MOV)
     if peso_g <= 0:
         return False, 'Peso invalido.'
@@ -68,18 +83,38 @@ def registrar(material, tipo, peso_g):
         return False, f'Saldo insuficiente: {saldo(mov, material):.0f} g.'
     nova = pd.DataFrame([{
         'data': datetime.now().strftime('%d/%m/%Y %H:%M'),
-        'material': material, 'tipo': tipo, 'peso_g': peso_g}])
+        'usuario': usuario, 'material': material, 'tipo': tipo,
+        'peso_g': peso_g}])
     pd.concat([mov, nova], ignore_index=True).to_csv(ARQ_MOV, index=False)
-    return True, 'Registrado!'
+    return True, f'{tipo} de {peso_g:.0f} g em {material} registrada!'
 
 
+if 'usuario' not in st.session_state:
+    st.title('Entrar')
+    nome = st.selectbox('Quem e voce?', list(USUARIOS))
+    senha = st.text_input('Senha', type='password')
+    if st.button('Entrar'):
+        if senha == USUARIOS[nome]:
+            st.session_state['usuario'] = nome
+            st.rerun()
+        else:
+            st.error('Senha errada.')
+    st.stop()
+
+usuario = st.session_state['usuario']
 st.title('Estoque por peso')
+col_a, col_b = st.columns([4, 1])
+col_a.caption(f'Logado como {usuario}')
+if col_b.button('Sair'):
+    del st.session_state['usuario']
+    st.rerun()
+
 mat = carregar(ARQ_MAT, COLS_MAT, PADRAO)
-aba1, aba2, aba3 = st.tabs(['Estoque', 'Receita', 'Cadastro'])
+aba1, aba2, aba3, aba4 = st.tabs(['Estoque', 'Receita', 'Cadastro', 'Meu uso'])
 
 with aba3:
     st.write('Cadastre cada material uma vez. Densidade em g/ml. '
-             'Proporcao: partes_base para partes_cat. '
+             'Proporcao: partes_base para partes_cat (0 se nao tem). '
              'diluente_pct e a porcentagem sobre a mistura.')
     mat = st.data_editor(mat, num_rows='dynamic', key='mat_ed')
     if st.button('Salvar cadastro'):
@@ -89,22 +124,24 @@ with aba3:
 nomes = [n for n in mat['material'].dropna().tolist() if n]
 
 with aba1:
-    if not nomes:
-        st.warning('Cadastre um material na aba Cadastro.')
-    else:
-        material = st.selectbox('Material', nomes, key='est_mat')
-        tipo = st.radio('Movimento', ['Entrada', 'Uso'], horizontal=True)
-        peso = peso_da_foto('est')
-        if st.button('Registrar', key='est_btn'):
-            ok, msg = registrar(material, tipo, peso)
-            st.success(msg) if ok else st.error(msg)
-        mov = carregar(ARQ_MOV, COLS_MOV)
-        st.subheader('Saldo (g)')
-        st.dataframe(pd.DataFrame({
-            'material': nomes,
-            'saldo_g': [saldo(mov, n) for n in nomes]}))
-        st.subheader('Historico')
-        st.dataframe(mov.iloc[::-1])
+    if 'aviso' in st.session_state:
+        st.success(st.session_state.pop('aviso'))
+    if 'erro' in st.session_state:
+        st.error(st.session_state.pop('erro'))
+    peso = peso_da_foto('est')
+    st.subheader(f'Peso para lancar: {peso:.0f} g')
+    mov = carregar(ARQ_MOV, COLS_MOV)
+    for i, n in enumerate(nomes):
+        c1, c2, c3, c4 = st.columns([3, 2, 2, 2])
+        c1.write(f'**{n}**')
+        c2.write(f'{saldo(mov, n):.0f} g')
+        for coluna, tipo in ((c3, 'Entrada'), (c4, 'Uso')):
+            if coluna.button(tipo, key=f'{tipo}_{i}'):
+                ok, msg = registrar(usuario, n, tipo, peso)
+                st.session_state['aviso' if ok else 'erro'] = msg
+                st.rerun()
+    st.subheader('Historico')
+    st.dataframe(mov.iloc[::-1])
 
 with aba2:
     if not nomes:
@@ -113,7 +150,7 @@ with aba2:
         material = st.selectbox('Material', nomes, key='rec_mat')
         peso = peso_da_foto('rec')
         r = mat[mat.material == material].iloc[0]
-        if peso > 0 and r.densidade_g_ml > 0:
+        if r.partes_base > 0 and r.densidade_g_ml > 0 and peso > 0:
             vol = peso / r.densidade_g_ml
             cat_ml = vol * r.partes_cat / r.partes_base
             mistura = vol + cat_ml
@@ -125,5 +162,18 @@ with aba2:
             st.write(f'Diluente a {r.diluente_pct:.0f}%: {dil_ml:.0f} ml '
                      f'({dil_ml * r.dens_dil:.0f} g)')
             if st.button('Registrar uso do primer', key='rec_btn'):
-                ok, msg = registrar(material, 'Uso', peso)
+                ok, msg = registrar(usuario, material, 'Uso', peso)
                 st.success(msg) if ok else st.error(msg)
+        elif r.partes_base <= 0:
+            st.info('Esse material nao tem proporcao cadastrada.')
+
+with aba4:
+    mov = carregar(ARQ_MOV, COLS_MOV)
+    meu = mov[(mov.tipo == 'Uso') & (mov.usuario == usuario)]
+    if meu.empty:
+        st.info('Voce ainda nao registrou nenhum uso.')
+    else:
+        st.subheader('Total usado por material (g)')
+        st.dataframe(meu.groupby('material').peso_g.sum())
+        st.subheader('Seus usos')
+        st.dataframe(meu.iloc[::-1])
